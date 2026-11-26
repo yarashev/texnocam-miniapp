@@ -27,8 +27,8 @@ async function setup(t,kind){
 }
 for(const kind of ['sqlite','postgres']){
   test(kind+': granular permissions persist, cannot self-grant or grant worker roles',async t=>{
-    const db=await setup(t,kind);let admin=await attachPermissions(db,{id:4,role:'admin'});assert(can(admin,'payments.confirm'));
-    const permissions={...defaultPermissions,'payments.confirm':false};await adminPermissions(db,boss,'90000004',permissions);
+    const db=await setup(t,kind);let admin=await attachPermissions(db,{id:4,role:'admin'});assert.equal(can(admin,'payments.confirm'),false);assert(Object.values(admin.permissions).every(value=>value===false));
+    const permissions={...Object.fromEntries(Object.keys(defaultPermissions).map(key=>[key,true])),'payments.confirm':false};await adminPermissions(db,boss,'90000004',permissions);
     admin=await attachPermissions(db,{id:4,role:'admin'});assert.equal(can(admin,'payments.confirm'),false);assert(can(admin,'orders.read'));
     await assert.rejects(adminPermissions(db,admin,'90000004',defaultPermissions),/Super/);await assert.rejects(adminPermissions(db,boss,'90000002',defaultPermissions),/topilmadi/);
     await assert.rejects(adminPermissions(db,boss,'90000004',{...permissions,'orders.read':false}),/ko‘rish/);

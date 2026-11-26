@@ -3,13 +3,14 @@
   'use strict';
   const normalize=value=>String(value??'').normalize('NFKC').toLowerCase().replace(/[^a-z0-9а-яёўқғҳ]+/g,'');
   const logoById=Object.freeze({
-    hikvision:'assets/hikvision-logo.png',hilook:'assets/hilook-logo.png',dahua:'assets/dahua-logo.png',
+    ezviz:'assets/ezviz-logo.png',hikvision:'assets/hikvision-logo.png',hilook:'assets/hilook-logo.png',dahua:'assets/dahua-logo.png',
     neocam:'assets/neocam-logo.svg',tplink:'assets/tplink-logo.png',tapo:'assets/tapo-logo.png',mercusys:'assets/mercusys-logo.png',
     witek:'assets/witek-logo.png',kanihad:'assets/kanihad-logo.png',zkteco:'assets/zkteco-logo.png',
     'ubiquiti-mikrotik':'assets/ubiquiti-mikrotik-logo.png','hard-drives':'assets/hard-drives-section.png',
     optics:'assets/optics-section.png',cable:'assets/cable-section.png'
   });
   const sections=[
+    ['ezviz','EZVIZ','camera',['EZVIZ']],
     ['hikvision','Hikvision','camera',['Hikvision']],
     ['hilook','HiLook','camera',['HiLook']],
     ['dahua','Dahua','camera',['Dahua']],

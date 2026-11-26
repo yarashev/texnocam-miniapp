@@ -4,7 +4,7 @@ import '../assets/catalog-brands.js';
 import { normalizeCatalogBrand, listCatalogBrands, saveCatalogBrand, deleteCatalogBrand } from '../backend/brand-management.js';
 const config=globalThis.UzCamBrandConfig;
 const actor={id:1,role:'super_admin'};
-const input={name:'EZVIZ',kind:'brand',icon:'camera',logo:'',order:12,isActive:true,matchBrands:['EZVIZ'],keywords:[]};
+const input={name:'Test Brand',kind:'brand',icon:'camera',logo:'',order:12,isActive:true,matchBrands:['EZVIZ'],keywords:[]};
 function database(){
   let value=null,queue=Promise.resolve();
   const history=[];
@@ -16,7 +16,7 @@ function database(){
   };
 }
 test('catalog includes requested sections and matches punctuation/case aliases',()=>{
-  assert.equal(config.defaults.length,14);
+  assert.equal(config.defaults.length,15);
   assert.ok(config.matchesSection({brand:'NeoCam'},config.defaults.find(item=>item.id==='neocam')));
   const section=name=>config.defaults.find(item=>item.name===name);
   assert.ok(config.matchesSection({brand:'Hilook'},section('HiLook')));
@@ -37,7 +37,7 @@ test('brand validation rejects unsafe logos, invalid icons and empty matching ru
   assert.throws(()=>normalizeCatalogBrand({...input,matchBrands:[]}));
   assert.throws(()=>normalizeCatalogBrand({...input,kind:'type',keywords:[]}));
   assert.throws(()=>normalizeCatalogBrand({...input,order:-1}));
-  assert.equal(normalizeCatalogBrand({...input,logo:'https://demo.supabase.co/storage/v1/object/public/product-images/abc.png'}).name,'EZVIZ');
+  assert.equal(normalizeCatalogBrand({...input,logo:'https://demo.supabase.co/storage/v1/object/public/product-images/abc.png'}).name,'Test Brand');
 });
 test('brand changes require Super Admin before any writes',async()=>{
   const db=database();
@@ -48,7 +48,7 @@ test('brand changes require Super Admin before any writes',async()=>{
 test('create, edit, hide and delete persist without changing products or reseeding deleted sections',async()=>{
   const db=database();
   const created=await saveCatalogBrand(db,actor,input,null,'test-brand');
-  assert.equal(created.name,'EZVIZ');
+  assert.equal(created.name,'Test Brand');
   const baseline=config.defaults.length;
   assert.equal((await listCatalogBrands(db)).length,baseline+1);
   await saveCatalogBrand(db,actor,{name:'EZVIZ Home',isActive:false},'test-brand');

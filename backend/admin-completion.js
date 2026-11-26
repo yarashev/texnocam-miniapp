@@ -1,3 +1,4 @@
+import { orderFilters } from './admin-orders.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { enqueueCustomerNotification } from './customer-notifications.js';
 
@@ -10,16 +11,24 @@ export const permissionLabels={
   'support.reply':'Mijoz savollari va javoblar', 'content.manage':'Bosh sahifa kontenti',
   'reports.export':'Buyurtmalar hisobotini yuklash'
 };
-export const defaultPermissions=Object.fromEntries(Object.keys(permissionLabels).map(key=>[key,true]));
+export const defaultPermissions=Object.fromEntries(Object.keys(permissionLabels).map(key=>[key,false]));
+const fullPermissions=Object.fromEntries(Object.keys(permissionLabels).map(key=>[key,true]));
 export async function initializeAdminCompletion(db){
   await db.run(`CREATE TABLE IF NOT EXISTS admin_permissions(user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     permissions_json TEXT NOT NULL,updated_by INTEGER REFERENCES users(id),updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)`);
   if(db.kind==='postgres')await db.run('ALTER TABLE admin_permissions ENABLE ROW LEVEL SECURITY');
+  // Snapshot pre-existing access once. Missing records after this migration never imply grants.
+  await db.transaction(async()=>{
+    if(db.kind==='postgres')await db.get('SELECT pg_advisory_xact_lock(8256303)');
+    if(await db.get('SELECT value FROM settings WHERE key=?','admin_permissions_explicit_v1'))return;
+    await db.run("INSERT INTO admin_permissions(user_id,permissions_json) SELECT id,? FROM users WHERE role='admin' ON CONFLICT(user_id) DO NOTHING",JSON.stringify(fullPermissions));
+    await db.run('INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO NOTHING','admin_permissions_explicit_v1','1');
+  });
 }
 export async function attachPermissions(db,user){
   if(!user)return null;
   let permissions={};
-  if(user.role==='super_admin')permissions={...defaultPermissions};
+  if(user.role==='super_admin')permissions={...fullPermissions};
   if(user.role==='admin'){
     const row=await db.get('SELECT permissions_json FROM admin_permissions WHERE user_id=?',user.id);
     if(!row)permissions={...defaultPermissions};
@@ -72,14 +81,8 @@ export async function resolveServiceDispute(db,actor,id,note){
 const csvCell=value=>'"'+String(value??'').replace(/^[\s\u0000-\u001f]*[=+\-@]/,match=>"'"+match).replaceAll('"','""')+'"';
 export async function exportOrders(db,actor,params){
   if(!can(actor,'orders.read')||!can(actor,'reports.export'))fail('Hisobotga ruxsat yo‘q',403);
-  const args=[],where=['1=1'];
-  const status=params.get('status'),delivery=params.get('delivery'),q=String(params.get('q')||'').trim().slice(0,100);
-  if(status){if(!['pending','proof_submitted','confirmed','rejected'].includes(status))fail('To‘lov holati noto‘g‘ri');where.push('o.payment_status=?');args.push(status);}
-  if(delivery){if(!['address','bts'].includes(delivery))fail('Yetkazish turi noto‘g‘ri');where.push('o.delivery_method=?');args.push(delivery);}
-  for(const [key,op] of [['from','>='],['to','<']]){const date=params.get(key);if(date){if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)fail('Sana noto‘g‘ri');where.push(`o.created_at ${op} ?`);args.push(key==='to'?new Date(Date.parse(date)+86400000).toISOString().slice(0,10):date);}}
-  if(params.get('from')&&params.get('to')&&params.get('from')>params.get('to'))fail('Sana oralig‘ini tekshiring');
-  if(q){where.push('(LOWER(o.order_number) LIKE ? OR LOWER(u.full_name) LIKE ? OR o.delivery_phone LIKE ? OR LOWER(o.delivery_address) LIKE ? OR EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id=o.id AND (LOWER(oi.model_snapshot) LIKE ? OR LOWER(oi.name_snapshot) LIKE ?)))');args.push(...Array(6).fill('%'+q.toLowerCase()+'%'));}
-  const rows=await db.all(`SELECT o.order_number,o.created_at,u.full_name,o.delivery_phone,o.delivery_address,o.delivery_method,o.status,o.payment_status,o.total_uzs FROM orders o JOIN users u ON u.id=o.customer_id WHERE ${where.join(' AND ')} ORDER BY o.created_at DESC,o.id DESC LIMIT 10001`,...args);
+  const {args,where}=orderFilters(params);
+  const rows=await db.all(`SELECT o.order_number,o.created_at,u.full_name,o.delivery_phone,o.delivery_address,o.delivery_method,o.status,o.payment_status,o.total_uzs FROM orders o JOIN users u ON u.id=o.customer_id WHERE ${where} ORDER BY o.created_at DESC,o.id DESC LIMIT 10001`,...args);
   if(rows.length>10000)fail('10 000 dan ortiq buyurtma bor. Sana oralig‘ini qisqartiring',413);
   const fields=['order_number','created_at','full_name','delivery_phone','delivery_address','delivery_method','status','payment_status','total_uzs'];
   return '\uFEFF'+[['Buyurtma','Sana (UTC)','Mijoz','Telefon','Manzil','Yetkazish','Buyurtma holati','To‘lov holati','Jami (UZS)'],...rows.map(r=>fields.map(k=>r[k]))].map(row=>row.map(csvCell).join(',')).join('\r\n');

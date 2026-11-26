@@ -71,7 +71,10 @@
     if (value.startsWith('dhiasi')) return 'https://c1.neweggimages.com/ProductImage/AE0B_131796592474526931qrb5NJPqGY.jpg';
     return '';
   };
-  const entries = [...bundled, ...(window.UzCamReviewedPhotos || []).map(([brand, model, previousImage, image]) => ({ brand, model, previousImage, image }))];
+  // No verified model photo exists for these imports. Label the gap explicitly;
+  // never show a different product or replace an administrator's chosen image.
+  const pendingModels=['E38S','Powwer metr Жёлтый +VFL 2km MiNi OPM','STI-DCSIR100-H1BG','Динамик настенный 3-6W ZT-507'];
+  const entries = [...pendingModels.map(model=>({brand:'Turli brendlar',model,previousImage:'',image:'assets/product-photo-pending.svg'})), ...bundled, ...(window.UzCamReviewedPhotos || []).map(([brand, model, previousImage, image]) => ({ brand, model, previousImage, image }))];
   const byModel = new Map(), fallbacks = new Map();
   const key = (brand, model) => normalize(brand) + ':' + normalize(model);
   const directPhotoHosts = new Set(["bestways.com","viethansecurity.com","newworld.co.za","lcdn.altex.ro","assets.hikvision.com","static.mercusys.com","alti-group.ru","www.cyberpuerta.mx"]);

@@ -25,6 +25,38 @@ async function startServer(directory, telegramLogPath) {
   child.kill();throw new Error('Local server failed: '+log);
 }
 
+test('paginated orders and payment rejection persist reason, notify customer once and never offer rejected work',async t=>{
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'uzcam-payment-review-')),log=path.join(directory,'telegram.jsonl');
+  const running=await startServer(directory,log);t.after(()=>running.stop());
+  const db=new DatabaseSync(path.join(directory,'texnocam.sqlite'));t.after(()=>db.close());
+  const customerId=Number(db.prepare("INSERT INTO users(telegram_id,full_name,role) VALUES ('91008001','Payment Test','customer')").run().lastInsertRowid);
+  db.prepare('INSERT INTO telegram_notification_preferences(user_id,enabled) VALUES (?,1)').run(customerId);
+  const orderId=Number(db.prepare("INSERT INTO orders(order_number,customer_id,delivery_method,delivery_phone,delivery_address,subtotal_uzs,total_uzs,payment_status,customer_note) VALUES ('TEST-REJECT',?,'address','+998900000000','Test',1000,1000,'proof_submitted','service_preference=assign_worker')").run(customerId).lastInsertRowid);
+  db.prepare("INSERT INTO payments(order_id,amount_uzs,method,status) VALUES (?,1000,'qr','pending')").run(orderId);
+  const session=await fetch(running.base+'/api/session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initData:initData(superId)})});
+  const cookie=session.headers.get('set-cookie').split(';')[0];
+  const payment=body=>fetch(running.base+'/api/admin/orders/'+orderId+'/payment',{method:'PATCH',headers:{cookie,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  assert.equal((await fetch(running.base+'/api/ready')).status,200);
+  const list=await fetch(running.base+'/api/admin/orders?q=TEST-REJECT&page=1&pageSize=25',{headers:{cookie}});assert.equal(list.status,200);assert.equal((await list.json()).pagination.total,1);
+  assert.equal((await fetch(running.base+'/api/admin/orders?page=oops',{headers:{cookie}})).status,400);
+  assert.equal((await payment({action:'reject'})).status,400);
+  assert.equal((await payment({action:'reject',reason:'x'.repeat(501)})).status,400);
+  assert.equal((await payment({action:'reject',reason:'Chek summasi mos emas'})).status,200);
+  assert.equal(db.prepare('SELECT payment_status FROM orders WHERE id=?').get(orderId).payment_status,'rejected');
+  assert.equal(db.prepare('SELECT status FROM payments WHERE order_id=?').get(orderId).status,'rejected');
+  const audit=db.prepare("SELECT details_json FROM audit_log WHERE action='reject_payment' AND entity_id='TEST-REJECT'").get();assert.equal(JSON.parse(audit.details_json).reason,'Chek summasi mos emas');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM work_claims WHERE order_id=?').get(orderId).n,0);
+  assert.equal((await payment({action:'reject',reason:'Takror'})).status,409);
+  const notices=db.prepare("SELECT message FROM customer_notifications WHERE order_id=? AND title='To‘lov rad etildi'").all(orderId);assert.equal(notices.length,1);assert.match(notices[0].message,/Chek summasi mos emas/);
+  for(let i=0;i<100;i++){if(fs.existsSync(log)&&fs.readFileSync(log,'utf8').includes('Chek summasi mos emas'))break;await delay(25);}
+  const calls=fs.readFileSync(log,'utf8').trim().split('\n').filter(Boolean).map(line=>JSON.parse(line));
+  assert(calls.some(call=>call.method==='sendMessage'&&String(call.payload.chat_id)==='91008001'&&call.payload.text.includes('Chek summasi mos emas')));
+  assert(!calls.some(call=>call.payload.text?.includes('Yangi xizmat buyurtmasi')));
+  // New admin records deny every operation until the Super Admin explicitly grants it.
+  const create=await fetch(running.base+'/api/staff',{method:'POST',headers:{cookie,'Content-Type':'application/json'},body:JSON.stringify({telegramId:'91008002',fullName:'New Admin',role:'admin'})});assert.equal(create.status,201);
+  const permissions=await (await fetch(running.base+'/api/admin/permissions/91008002',{headers:{cookie}})).json();assert(Object.values(permissions.permissions).every(value=>value===false));
+});
+
 test('checkout HTTP retries preserve the payment total and order through server restart',async t=>{
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'uzcam-checkout-')),log=path.join(directory,'telegram.jsonl');
   let running=await startServer(directory,log);t.after(async()=>{if(running)await running.stop()});
@@ -54,6 +86,9 @@ test('admin completion API enforces saved permissions and persists payment setti
   let superCookie=await login(superId);const adminCookie=await login('91000600');
   const call=(url,method='GET',body,cookie=superCookie)=>fetch(running.base+url,{method,headers:{cookie,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});
   assert.equal((await fetch(running.base+'/api/settings/payment')).status,403);
+  assert.equal((await call('/api/admin/dashboard','GET',undefined,adminCookie)).status,403);
+  const labels=(await (await call('/api/admin/permissions/91000600')).json()).labels;
+  assert.equal((await call('/api/admin/permissions/91000600','PUT',{permissions:Object.fromEntries(Object.keys(labels).map(key=>[key,true]))})).status,200);
   assert.equal((await call('/api/admin/dashboard','GET',undefined,adminCookie)).status,200);
   assert.equal((await fetch(running.base+'/api/admin/delivery-status')).status,403);
   assert.equal((await call('/api/admin/delivery-status','GET',undefined,adminCookie)).status,403);

@@ -8,6 +8,13 @@ vm.runInNewContext(fs.readFileSync(new URL('../assets/product-images.js', import
 const { resolve } = context.window.UzCamProductImages;
 const sources = JSON.parse(fs.readFileSync(new URL('../assets/official-products/sources.json', import.meta.url), 'utf8'));
 
+test('unknown import photos are clearly labelled while administrator uploads take priority',()=>{
+  for(const model of ['E38S','Powwer metr Жёлтый +VFL 2km MiNi OPM','STI-DCSIR100-H1BG','Динамик настенный 3-6W ZT-507']){
+    assert.equal(resolve('Turli brendlar',model,''),'assets/product-photo-pending.svg');
+    assert.equal(resolve('Turli brendlar',model,'/uploads/admin-choice.webp'),'/uploads/admin-choice.webp');
+  }
+});
+
 function reviewedContext() {
   let errorHandler;
   const context = { window: {}, document: { addEventListener(name, handler, capture) {

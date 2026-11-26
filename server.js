@@ -1,3 +1,4 @@
+import { listAdminOrders } from './backend/admin-orders.js';
 import {createTelegramClient} from './backend/telegram-client.js';
 import {utcTimeMillis} from './backend/utc-time.js';
 import {deliveryStatus,retryNotification} from './backend/delivery-status.js';
@@ -5,12 +6,12 @@ import {startBackgroundRunner} from './backend/background-runner.js';
 import {initializeNotificationDelivery,recoverNotificationLeases} from './backend/notification-delivery.js';
 import {initializeWorkerDelivery,enqueueWorkerOffers,enqueueOfferCleanup,finalizeWorkerClaims as finalizeQueuedClaims} from './backend/worker-delivery.js';
 import { initializeCheckout, checkout } from './backend/checkout.js';
-import { initializeAdminCompletion, attachPermissions, can, requiredPermissions, adminPermissions, resolveServiceDispute, exportOrders, paymentSettings, savePaymentSettings, paymentQr, exchangeSettings, saveExchangeOptions, refreshExchange, autoRefreshExchange } from './backend/admin-completion.js';
+import { initializeAdminCompletion, defaultPermissions, attachPermissions, can, requiredPermissions, adminPermissions, resolveServiceDispute, exportOrders, paymentSettings, savePaymentSettings, paymentQr, exchangeSettings, saveExchangeOptions, refreshExchange, autoRefreshExchange } from './backend/admin-completion.js';
 import { initializeWorkerManagement, effectiveWorkerRole, managedWorkers, saveManagedWorker, saveWorkerRates, changeManagedWorker, deleteManagedWorker, manageHeadWorker } from './backend/worker-management.js';
 import { initializeCustomerSupport, recordSupportMessage, listCustomers, customerOrders, listSupport, replySupport } from './backend/customer-support.js';
 import { initializeAvailability, getAvailability, setAvailability } from './backend/worker-availability.js';
 import { initializeServiceWorkflow, serviceAction, listServiceJobs, reviewMarkup } from './backend/service-workflow.js';
-import { listCatalogBrands, saveCatalogBrand, deleteCatalogBrand, ensureNeoCamSection } from './backend/brand-management.js';
+import { listCatalogBrands, saveCatalogBrand, deleteCatalogBrand, ensureNeoCamSection, ensureEzvizSection } from './backend/brand-management.js';
 import { createReviewedImageLoader } from './backend/reviewed-images.js';
 import { initializeImageStorage, saveProductImage, loadProductImage, imageStorageMode } from "./backend/image-storage.js";
 import http from "node:http";
@@ -76,11 +77,12 @@ function normalizeWorkerProfile(input) {
   if (photoUrl) { const localUpload=/^\/uploads\/[a-f0-9-]+\.(png|jpg|webp)$/.test(photoUrl); if (!localUpload) { let photo; try { photo = new URL(photoUrl); } catch { throw new Error("Profil rasmi yuklanmadi. Kamera yoki galereyadan qayta tanlang"); } if (photo.protocol !== "https:") throw new Error("Profil rasmi yuklanmadi. Kamera yoki galereyadan qayta tanlang"); } }
   return { experienceYears, phone: phoneValue, serviceRegion: cleanText(input.serviceRegion, 80), serviceCity: cleanText(input.serviceCity, 80), serviceDistrict: cleanText(input.serviceDistrict, 80), telegramUsername, photoUrl, servicePrices: cleanText(input.servicePrices, 1200), description: cleanText(input.description, 500), isPublic: input.isPublic !== false && input.isPublic !== 0 };
 }
-async function saveWorkerProfile(userId, profile) {
-  await db.transaction(async () => {
+async function saveWorkerProfile(userId, profile, transactional=true) {
+  const write=async () => {
   await db.run("INSERT INTO worker_profiles(user_id, experience_years, phone, service_region, service_city, service_district, telegram_username, photo_url, service_prices, description, is_public, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP) ON CONFLICT(user_id) DO UPDATE SET experience_years = excluded.experience_years, phone = excluded.phone, service_region = excluded.service_region, service_city = excluded.service_city, service_district = excluded.service_district, telegram_username = excluded.telegram_username, photo_url = excluded.photo_url, service_prices = excluded.service_prices, description = excluded.description, is_public = excluded.is_public, updated_at = CURRENT_TIMESTAMP", userId, profile.experienceYears, profile.phone, profile.serviceRegion, profile.serviceCity, profile.serviceDistrict, profile.telegramUsername, profile.photoUrl, profile.servicePrices, profile.description, profile.isPublic ? 1 : 0);
   await db.run("UPDATE users SET phone = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", profile.phone, userId);
-  });
+  };
+  if(transactional)await db.transaction(write);else await write();
 }
 
 function normalizeContactPhone(value) {
@@ -623,10 +625,14 @@ async function handleRequest(req, res) {
           const existingStaff = await db.get("SELECT id,role FROM users WHERE telegram_id = ?", telegramId);
           if(existingStaff&&await db.get("SELECT user_id FROM worker_managers WHERE user_id=?",existingStaff.id)){sendJson(res,409,{error:"Bosh usta ruxsatini maxsus bo‘limdan boshqaring"});return}
           if (existingStaff && existingStaff.role === "super_admin") { sendJson(res, 409, { error: "Boshqa Super Admin akkauntini bu yerdan o‘zgartirib bo‘lmaydi" }); return; }
+          const user=await db.transaction(async()=>{
           await db.run("INSERT INTO users(telegram_id, full_name, role) VALUES (?, ?, ?) ON CONFLICT(telegram_id) DO UPDATE SET full_name = CASE WHEN excluded.full_name <> '' THEN excluded.full_name ELSE users.full_name END, role = excluded.role, is_active = 1, updated_at = CURRENT_TIMESTAMP", telegramId, fullName, role);
-          const user = await db.get("SELECT id, telegram_id, username, full_name, role, is_active, created_at FROM users WHERE telegram_id = ?", telegramId);
-          if (role === "worker") await saveWorkerProfile(user.id, workerProfile);
+          const savedUser = await db.get("SELECT id, telegram_id, username, full_name, role, is_active, created_at FROM users WHERE telegram_id = ?", telegramId);
+          if(role==='admin'&&existingStaff?.role!=='admin')await db.run("INSERT INTO admin_permissions(user_id,permissions_json,updated_by) VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET permissions_json=excluded.permissions_json,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP",savedUser.id,JSON.stringify(defaultPermissions),actor.id);
+          if (role === "worker") await saveWorkerProfile(savedUser.id, workerProfile, false);
           await db.run("INSERT INTO audit_log(actor_id, action, entity_type, entity_id, details_json) VALUES (?, 'create_or_promote', 'staff', ?, ?)", actor.id, telegramId, JSON.stringify({ role }));
+          return savedUser;
+          });
           sendJson(res, 201, { staff: user, isPublic: workerProfile?.isPublic ?? false, autoHidden: requestedPublic && !profileComplete }); return;
         } catch (error) { sendJson(res, 400, { error: error.message || "Xodimni qo‘shib bo‘lmadi" }); return; }
       }
@@ -646,23 +652,22 @@ async function handleRequest(req, res) {
         const role = body.role === undefined ? current.role : String(body.role);
         const isActive = body.isActive === undefined ? current.is_active : (body.isActive === true || body.isActive === 1 ? 1 : body.isActive === false || body.isActive === 0 ? 0 : -1);
         if (!["admin", "worker"].includes(role) || ![0, 1].includes(isActive)) { sendJson(res, 400, { error: "Rol yoki faol holat noto‘g‘ri" }); return; }
+        const staff=await db.transaction(async()=>{
         await db.run("UPDATE users SET role = ?, is_active = ?, updated_at = CURRENT_TIMESTAMP WHERE telegram_id = ?", role, isActive, telegramId);
+        if(role==='admin'&&current.role!=='admin')await db.run("INSERT INTO admin_permissions(user_id,permissions_json,updated_by) VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET permissions_json=excluded.permissions_json,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP",current.id,JSON.stringify(defaultPermissions),actor.id);
         if (role === "worker") await db.run("INSERT OR IGNORE INTO worker_profiles(user_id) VALUES (?)", current.id);
         await db.run("INSERT INTO audit_log(actor_id, action, entity_type, entity_id, details_json) VALUES (?, 'update', 'staff', ?, ?)", actor.id, telegramId, JSON.stringify({ role, isActive }));
-        const staff = await db.get("SELECT telegram_id, username, full_name, role, is_active, created_at FROM users WHERE telegram_id = ?", telegramId);
+        const savedStaff = await db.get("SELECT telegram_id, username, full_name, role, is_active, created_at FROM users WHERE telegram_id = ?", telegramId);
+        return savedStaff;
+        });
         sendJson(res, 200, { staff }); return;
       } catch (error) { sendJson(res, 400, { error: error.message || "Xodim ruxsatini yangilab bo‘lmadi" }); return; }
     }
     if (pathname === "/api/admin/orders" && req.method === "GET") {
       const actor = await getAdminSession(req);
       if (!actor || !["admin", "super_admin"].includes(actor.role)) { sendJson(res, 403, { error: "Admin ruxsati talab qilinadi" }); return; }
-      const rows = await db.all("SELECT o.id, o.order_number, o.status, o.payment_status, o.delivery_method, o.recipient_name, o.delivery_phone, o.delivery_address, o.total_uzs, o.created_at, u.full_name, u.telegram_id, u.username, p.status AS payment_record_status FROM orders o JOIN users u ON u.id = o.customer_id LEFT JOIN payments p ON p.order_id = o.id ORDER BY o.created_at DESC, o.id DESC LIMIT 100");
-      const orders = [];
-      for (const order of rows) {
-        const items = await db.all("SELECT model_snapshot AS model, name_snapshot AS name, quantity, unit_price_uzs, line_total_uzs FROM order_items WHERE order_id = ? ORDER BY id", order.id);
-        orders.push({ ...order, items });
-      }
-      sendJson(res, 200, { orders }); return;
+      try { sendJson(res,200,await listAdminOrders(db,actor,new URL(req.url,'http://localhost').searchParams)); }
+      catch(error){sendJson(res,error.statusCode||503,{error:error.statusCode?error.message:'Buyurtmalarni yuklab bo‘lmadi'});}return;
     }
     if (pathname === "/api/admin/dashboard" && req.method === "GET") {
       const actor = await getAdminSession(req);
@@ -729,18 +734,22 @@ async function handleRequest(req, res) {
         const orderId = Number(orderPaymentMatch[1]), body = await readJson(req);
         const paymentStatus = body.action === "confirm" ? "confirmed" : body.action === "reject" ? "rejected" : "";
         if (!Number.isSafeInteger(orderId) || orderId <= 0 || !paymentStatus) { sendJson(res, 400, { error: "To‘lov amalini tanlang" }); return; }
+        const reason=String(body.reason||'').trim();
+        if(paymentStatus==='rejected'&&(!reason||reason.length>500)){sendJson(res,400,{error:'Rad etish sababini 1–500 belgida yozing'});return;}
         const order = await db.transaction(async () => {
-          const current = await db.get("SELECT id, order_number, payment_status, customer_id, customer_note FROM orders WHERE id = ?", orderId);
+          const current = await db.get("SELECT id, order_number, status, payment_status, customer_id, customer_note FROM orders WHERE id = ?"+(db.kind==='postgres'?' FOR UPDATE':''), orderId);
           if (!current) throw Object.assign(new Error("Buyurtma topilmadi"), { statusCode: 404 });
+          if(current.status==='cancelled')throw Object.assign(new Error('Bekor qilingan buyurtma to‘lovini o‘zgartirib bo‘lmaydi'),{statusCode:409});
+          if(paymentStatus==='rejected'&&current.payment_status==='rejected')throw Object.assign(new Error('To‘lov allaqachon rad etilgan'),{statusCode:409});
           if (current.payment_status === "confirmed") throw Object.assign(new Error("Bu buyurtma to‘lovi allaqachon tasdiqlangan"), { statusCode: 409 });
           if (!["pending", "proof_submitted", "rejected"].includes(current.payment_status)) throw Object.assign(new Error("Bu buyurtma holatini o‘zgartirib bo‘lmaydi"), { statusCode: 409 });
           await db.run("UPDATE orders SET payment_status = ?, status = CASE WHEN ? = 'confirmed' THEN 'paid' ELSE status END, updated_at = CURRENT_TIMESTAMP WHERE id = ?", paymentStatus, paymentStatus, orderId);
           await db.run("UPDATE payments SET status = ?, confirmed_by = ?, confirmed_at = CASE WHEN ? = 'confirmed' THEN CURRENT_TIMESTAMP ELSE NULL END WHERE order_id = ?", paymentStatus, paymentStatus === "confirmed" ? actor.id : null, paymentStatus, orderId);
-          await db.run("INSERT INTO audit_log(actor_id, action, entity_type, entity_id, details_json) VALUES (?, ?, 'order', ?, ?)", actor.id, paymentStatus === "confirmed" ? "confirm_payment" : "reject_payment", current.order_number, JSON.stringify({ paymentStatus }));
+          await db.run("INSERT INTO audit_log(actor_id, action, entity_type, entity_id, details_json) VALUES (?, ?, 'order', ?, ?)", actor.id, paymentStatus === "confirmed" ? "confirm_payment" : "reject_payment", current.order_number, JSON.stringify({ paymentStatus, ...(paymentStatus==='rejected'?{reason}:{}) }));
           const message = paymentStatus === "confirmed"
             ? "✅ " + current.order_number + " buyurtmangiz to‘lovi tasdiqlandi. UzCam jamoasi buyurtmangizni keyingi bosqichga o‘tkazadi."
-            : "⚠️ " + current.order_number + " buyurtmangiz to‘lovi tasdiqlanmadi. Iltimos, to‘lov chekini tekshirib, admin bilan bog‘laning.";
-          await enqueueCustomerNotification(db, { userId: current.customer_id, orderId, eventKey: "order:" + orderId + ":payment:" + paymentStatus, title: paymentStatus === "confirmed" ? "To‘lov tasdiqlandi" : "To‘lov rad etildi", message });
+            : "⚠️ " + current.order_number + " buyurtmangiz to‘lovi tasdiqlanmadi.\nSabab: "+reason+"\nTo‘lov chekini tekshirib, buyurtma raqami bilan admin yoki dispetcherga murojaat qiling. Qayta to‘lashdan oldin admin bilan aniqlashtiring.";
+          await enqueueCustomerNotification(db, { userId: current.customer_id, orderId, eventKey: "order:" + orderId + ":payment:" + paymentStatus+(paymentStatus==='rejected'?':'+randomUUID():''), title: paymentStatus === "confirmed" ? "To‘lov tasdiqlandi" : "To‘lov rad etildi", message });
           if (paymentStatus === "confirmed" && current.status !== "paid") {
             await enqueueCustomerNotification(db, { userId: current.customer_id, orderId, eventKey: "order:" + orderId + ":status:" + randomUUID(), title: "Buyurtma qabul qilindi", message: "✅ " + current.order_number + " buyurtmangiz qabul qilindi va keyingi bosqichga o‘tkazildi." });
           }
@@ -907,6 +916,10 @@ async function handleRequest(req, res) {
       } catch { res.writeHead(502, { 'Cache-Control': 'no-store' }).end('Image source unavailable'); }
       return;
     }
+    if (pathname === '/api/ready') {
+      try {await db.get('SELECT 1 AS ready');sendJson(res,200,{status:'ok'});}
+      catch {sendJson(res,503,{status:'unavailable'});}return;
+    }
     if (pathname === "/api/health") {
        await db.get("SELECT 1 AS ready");
        const catalogStatus = await db.get("SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE is_active = 1 AND deleted_at IS NULL) AS active, COUNT(*) FILTER (WHERE deleted_at IS NOT NULL) AS deleted FROM products");
@@ -965,7 +978,7 @@ const server = http.createServer((req,res) => {
 });
 
 const port = Number(process.env.PORT || 3000);
-try { await db.get("SELECT 1 AS ready"); await initializeImageStorage(); await initializeServiceWorkflow(db); await initializeAdminCompletion(db); await initializeCheckout(db); await initializeAvailability(db); await initializeWorkerManagement(db); await initializeCustomerSupport(db); await ensureNeoCamSection(db); await initializeNotificationDelivery(db); await initializeWorkerDelivery(db); }
+try { await db.get("SELECT 1 AS ready"); await initializeImageStorage(); await initializeServiceWorkflow(db); await initializeAdminCompletion(db); await initializeCheckout(db); await initializeAvailability(db); await initializeWorkerManagement(db); await initializeCustomerSupport(db); await ensureNeoCamSection(db); await ensureEzvizSection(db); await initializeNotificationDelivery(db); await initializeWorkerDelivery(db); }
 catch (error) { console.error("Database/storage initialization failed; check environment configuration"); process.exit(1); }
 server.listen(port, "0.0.0.0", () => { console.log(`UzCam backend running on port ${port}`); void configureTelegramWebhook(); });
 backgroundRunner=startBackgroundRunner([

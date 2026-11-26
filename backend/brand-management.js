@@ -69,3 +69,17 @@ export async function ensureNeoCamSection(db){
   await db.run('INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO NOTHING','catalog_neocam_added_v1','1');
  });
 }
+
+export async function ensureEzvizSection(db){
+ return db.transaction(async()=>{
+  if(db.kind==='postgres')await db.get('SELECT pg_advisory_xact_lock(8256302)');
+  const marker='catalog_ezviz_restored_v1';
+  if(await db.get('SELECT value FROM settings WHERE key=?',marker))return;
+  const brands=await listCatalogBrands(db,true);
+  const existing=brands.find(item=>item.id==='ezviz'||config.normalize(item.name)==='ezviz'||item.matchBrands?.some(name=>config.normalize(name)==='ezviz'));
+  const restored=existing?{...existing,isActive:true,logo:existing.logo||config.logoById.ezviz}: {...config.defaults.find(item=>item.id==='ezviz'),order:Math.max(-1,...brands.map(item=>item.order))+1};
+  const next=existing?brands.map(item=>item.id===existing.id?restored:item):[...brands,restored];
+  await db.run('INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP',settingKey,JSON.stringify(next));
+  await db.run('INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO NOTHING',marker,'1');
+ });
+}
