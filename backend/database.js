@@ -1,3 +1,4 @@
+import {initializeCommerce,inventoryFor} from './inventory.js';
 import { mergeCatalogCategories, listCatalogCategories } from './category-management.js';
 import { postgresTls } from './postgres-tls.js';
 import { createPostgresDatabase, createSqliteDatabase } from './database-adapters.js';
@@ -39,6 +40,7 @@ if (db.kind === 'postgres') {
   catch (error) { await db.close(); throw Object.assign(new Error('PostgreSQL bazasini tayyorlab bo‘lmadi; migratsiya va ulanish sozlamalarini tekshiring'), { code: error.code }); }
 }
 
+await initializeCommerce(db);
 await mergeCatalogCategories(db);
 await importDahuaCatalog(db);
 await normalizeProductCategories(db);
@@ -52,7 +54,9 @@ export async function listPublicProducts() {
     0 AS views, 0 AS cart_adds, 0 AS sold_qty
     FROM products p LEFT JOIN categories c ON c.id = p.category_id
     WHERE p.is_active = 1 AND p.deleted_at IS NULL ORDER BY p.brand, p.model`);
+  const commerce=await inventoryFor(db,products.map(product=>product.id));
   for (const product of products) {
+    const row=commerce.get(Number(product.id));product.stock_available=row?.stock_available??null;product.technical=row?.technical||{};product.warranty_months=row?.warranty_months??null;
     product.specification = getProductSpecification(product.model, product.name);
   }
 

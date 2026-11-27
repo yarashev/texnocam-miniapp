@@ -1,9 +1,11 @@
+import {initializeCommerce,reserveInventory,expireInventory,reservationState} from './inventory.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { enqueueCustomerNotification } from './customer-notifications.js';
 
 const fail=(message,statusCode=400)=>{throw Object.assign(new Error(message),{statusCode})};
 const trim=(value,max)=>String(value||'').trim().slice(0,max);
 export async function initializeCheckout(db){
+  await initializeCommerce(db);
   await db.run(`CREATE TABLE IF NOT EXISTS checkout_requests (
     telegram_id TEXT NOT NULL, request_key TEXT NOT NULL, fingerprint TEXT NOT NULL,
     order_id INTEGER NOT NULL UNIQUE REFERENCES orders(id) ON DELETE CASCADE,
@@ -30,6 +32,7 @@ export async function checkout(db,telegramUser,input,key,phase,superAdminTelegra
   if(!legacy&&!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(String(key||'')))fail('Mini ilovani qayta oching. To‘lovdan oldin buyurtma summasi tasdiqlanishi kerak.',426);
   if(!['prepare','submit'].includes(phase))fail('Buyurtma bosqichi noto‘g‘ri');
   const canonical=normalizeCheckout(input),fingerprint=createHash('sha256').update(JSON.stringify(canonical)).digest('hex'),telegramId=String(telegramUser.id);
+  await expireInventory(db);
   return db.transaction(async()=>{
     // The same transaction key serializes across all server instances, not only one process.
     if(db.kind==='postgres')await db.get('SELECT pg_advisory_xact_lock(hashtext(?))','checkout:'+telegramId+':'+(legacy?'legacy:'+fingerprint:key));
@@ -59,6 +62,7 @@ export async function checkout(db,telegramUser,input,key,phase,superAdminTelegra
       await db.run("INSERT INTO orders(order_number,customer_id,status,payment_status,delivery_method,recipient_name,delivery_phone,delivery_address,delivery_fee_uzs,subtotal_uzs,total_uzs,customer_note) VALUES (?,?,'pending_payment','pending',?,?,?,?,0,?,?,?)",number,customer.id,canonical.deliveryMethod,canonical.recipientName,canonical.phone,canonical.address,total,total,'service_preference='+canonical.servicePreference);
       const order=await db.get('SELECT id FROM orders WHERE order_number=?',number);
       for(const line of lines)await db.run('INSERT INTO order_items(order_id,product_id,model_snapshot,name_snapshot,quantity,unit_price_uzs,line_total_uzs) VALUES (?,?,?,?,?,?,?)',order.id,line.id,line.product.model,line.product.name,line.quantity,line.unitPrice,line.amount);
+      await reserveInventory(db,order.id,lines);
       await db.run("INSERT INTO payments(order_id,amount_uzs,method,status) VALUES (?,?,'qr','pending')",order.id,total);
       await db.run('INSERT INTO checkout_requests(telegram_id,request_key,fingerprint,order_id) VALUES (?,?,?,?)',telegramId,key,fingerprint,order.id);
       await db.run("INSERT INTO audit_log(actor_id,action,entity_type,entity_id,details_json) VALUES (?,'create','order',?,?)",customer.id,number,JSON.stringify({itemCount:lines.length,totalUzs:total,deliveryMethod:canonical.deliveryMethod,stage:'payment_prepared'}));
@@ -67,6 +71,8 @@ export async function checkout(db,telegramUser,input,key,phase,superAdminTelegra
     let order=await db.get('SELECT id,order_number,customer_id,status,payment_status,total_uzs FROM orders WHERE id=?'+(db.kind==='postgres'?' FOR UPDATE':''),request.order_id);
     if(!order)fail('Buyurtma topilmadi',404);
     if(phase==='prepare'&&order.status==='cancelled')fail('Bu buyurtma bekor qilingan. Yangi buyurtma uchun savatchani qayta tasdiqlang.',409);
+    const reservation=await reservationState(db,order.id);
+    if(!request.submitted&&reservation.expired)throw Object.assign(new Error('To‘lov uchun 30 daqiqalik muddat tugagan. Agar to‘lagan bo‘lsangiz, admin bilan bog‘laning; qayta to‘lamang.'),{statusCode:409,code:'RESERVATION_EXPIRED'});
     let submittedNow=false;
     if(phase==='submit'&&!request.submitted){
       if(order.status==='cancelled')fail('Buyurtma bekor qilingan. Agar to‘lagan bo‘lsangiz, admin bilan bog‘laning.',409);
@@ -79,6 +85,6 @@ export async function checkout(db,telegramUser,input,key,phase,superAdminTelegra
       submittedNow=true;request.submitted=1;order=await db.get('SELECT id,order_number,customer_id,status,payment_status,total_uzs FROM orders WHERE id=?',order.id);
     }
     const items=await db.all('SELECT product_id AS id,model_snapshot AS model,name_snapshot AS name,quantity,unit_price_uzs AS unitPrice,line_total_uzs AS total FROM order_items WHERE order_id=? ORDER BY id',order.id);
-    return {ok:true,orderNumber:order.order_number,total:Number(order.total_uzs),items,itemCount:items.length,prepared:true,submitted:Boolean(request.submitted),paymentStatus:order.payment_status,replayed:!created&&!submittedNow,message:phase==='prepare'?'To‘lov summasi serverda saqlandi.':'Buyurtma saqlandi. To‘lov admin tomonidan tekshiriladi.'};
+    return {ok:true,orderNumber:order.order_number,total:Number(order.total_uzs),items,itemCount:items.length,prepared:true,expiresAt:reservation.expiresAt,submitted:Boolean(request.submitted),paymentStatus:order.payment_status,replayed:!created&&!submittedNow,message:phase==='prepare'?'To‘lov summasi serverda saqlandi.':'Buyurtma saqlandi. To‘lov admin tomonidan tekshiriladi.'};
   });
 }

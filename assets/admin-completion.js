@@ -33,7 +33,7 @@
     }catch(e){tell(e.message)}
   }
   window.UzCamAdminCompletion={
-    editPermissions,
+    editPermissions,can,
     session(value){user=value;applyPermissions();if(!can('orders.read')&&user.role==='admin'){const first=Object.keys(viewPermissions).find(v=>can(viewPermissions[v]));if(first)go(first);else{$('#dashboardRecentOrders').textContent='Sizga hali bo‘lim ruxsati berilmagan. Super Admin bilan bog‘laning.';document.querySelectorAll('.stat strong').forEach(el=>el.textContent='—');}}},
     canView(name){return !user||!viewPermissions[name]||can(viewPermissions[name]);},
     open(name){applyPermissions();if(name==='settings')void loadSettings();},

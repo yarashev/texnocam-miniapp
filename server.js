@@ -1,3 +1,5 @@
+import {commitInventory,releaseInventory,expireInventory} from './backend/inventory.js';
+import {orderCare,saveFulfillment,createWarranty,updateWarranty,warrantyPhoto} from './backend/order-care.js';
 import { listAdminOrders } from './backend/admin-orders.js';
 import {createTelegramClient} from './backend/telegram-client.js';
 import {utcTimeMillis} from './backend/utc-time.js';
@@ -366,6 +368,41 @@ async function handleRequest(req, res) {
 
     const required=requiredPermissions(pathname,req.method);
     if(required.length){const actor=await getAdminSession(req);if(required.some(key=>!can(actor,key))){sendJson(res,403,{error:'Bu amal uchun ruxsat yo‘q'});return}}
+    const adminCare=pathname.match(/^\/api\/admin\/orders\/(\d+)\/(care|delivery)$/);
+    const adminWarranty=pathname.match(/^\/api\/admin\/warranties\/([a-f0-9-]{36})(\/photo)?$/i);
+    if(adminCare||adminWarranty){
+      const actor=await getAdminSession(req),read=req.method==='GET';
+      if(!can(actor,read?'orders.read':'orders.manage')){sendJson(res,403,{error:'Buyurtmani boshqarish uchun ruxsat yo‘q'});return;}
+      try{
+        let result;
+        if(adminCare){const id=Number(adminCare[1]);if(!Number.isSafeInteger(id)||id<1)throw productError('Buyurtma ID noto‘g‘ri');
+          if(adminCare[2]==='care'&&req.method==='GET')result=await orderCare(db,actor,id);
+          else if(adminCare[2]==='delivery'&&req.method==='PUT')result=await saveFulfillment(db,actor,id,await readJson(req));
+          else{sendJson(res,405,{error:'Amal noto‘g‘ri'});return;}
+        }else if(adminWarranty[2]&&req.method==='GET')result=await warrantyPhoto(db,actor,adminWarranty[1]);
+        else if(!adminWarranty[2]&&req.method==='PATCH')result=await updateWarranty(db,actor,adminWarranty[1],await readJson(req));
+        else{sendJson(res,405,{error:'Amal noto‘g‘ri'});return;}
+        if(!read)wakeBackground();sendJson(res,200,result);return;
+      }catch(error){sendJson(res,error.statusCode||400,{error:error.message});return;}
+    }
+    const customerCare=pathname.match(/^\/api\/customer\/orders\/(\d+)\/(care|warranties)$/);
+    const customerPhoto=pathname.match(/^\/api\/customer\/warranties\/([a-f0-9-]{36})\/photo$/i);
+    if(customerCare||customerPhoto){
+      if(req.method!=='POST'){sendJson(res,405,{error:'Amal noto‘g‘ri'});return;}
+      try{
+        const body=await readJson(req,3000000),telegramUser=verifyTelegramInitData(String(body.initData||''));
+        if(!telegramUser?.id){sendJson(res,401,{error:'Telegram profilingizni tasdiqlang'});return;}
+        const actor=await db.get('SELECT id,role FROM users WHERE telegram_id=? AND is_active=1',String(telegramUser.id));
+        if(!actor){sendJson(res,403,{error:'Faol mijoz profili topilmadi'});return;}
+        let result;
+        if(customerPhoto)result=await warrantyPhoto(db,actor,customerPhoto[1]);
+        else{const id=Number(customerCare[1]);if(!Number.isSafeInteger(id)||id<1)throw productError('Buyurtma ID noto‘g‘ri');
+          result=customerCare[2]==='care'?await orderCare(db,actor,id):await createWarranty(db,actor,id,body);
+          if(customerCare[2]==='warranties')wakeBackground();
+        }
+        sendJson(res,200,result);return;
+      }catch(error){sendJson(res,error.statusCode||400,{error:error.message});return;}
+    }
     if(pathname==='/api/payment-settings'&&req.method==='GET'){
       sendJson(res,200,await paymentSettings(db));return;
     }
@@ -707,7 +744,7 @@ async function handleRequest(req, res) {
         const statusLabels = { pending_payment: "To‘lov kutilmoqda", paid: "To‘lov tasdiqlandi", assigned: "Ustaga biriktirildi", in_service: "Xizmat bajarilmoqda", completed: "Buyurtma yakunlandi", cancelled: "Buyurtma bekor qilindi" };
         if (!Number.isSafeInteger(orderId) || orderId <= 0 || !Object.hasOwn(statusLabels, nextStatus)) { sendJson(res, 400, { error: "Buyurtma holatini to‘g‘ri tanlang" }); return; }
         const order = await db.transaction(async () => {
-          const current = await db.get("SELECT id, order_number, status, payment_status, customer_id FROM orders WHERE id = ?", orderId);
+          const current = await db.get("SELECT id, order_number, status, payment_status, customer_id FROM orders WHERE id = ?"+(db.kind==='postgres'?' FOR UPDATE':''), orderId);
           if (!current) throw Object.assign(new Error("Buyurtma topilmadi"), { statusCode: 404 });
           if(nextStatus==='completed' && await db.get("SELECT order_id FROM work_claims WHERE order_id=?",orderId)){
             const service=await db.get("SELECT state FROM service_jobs WHERE order_id=?",orderId);
@@ -717,6 +754,7 @@ async function handleRequest(req, res) {
           if (nextStatus !== "pending_payment" && nextStatus !== "cancelled" && current.payment_status !== "confirmed") {
             throw Object.assign(new Error("To‘lov tasdiqlanmaguncha buyurtmani bu bosqichga o‘tkazib bo‘lmaydi"), { statusCode: 409 });
           }
+          if(nextStatus==='cancelled')await releaseInventory(db,orderId);
           await db.run("UPDATE orders SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", nextStatus, orderId);
           await db.run("INSERT INTO audit_log(actor_id, action, entity_type, entity_id, details_json) VALUES (?, 'change_status', 'order', ?, ?)", actor.id, current.order_number, JSON.stringify({ from: current.status, to: nextStatus }));
           const message = "📦 " + current.order_number + " buyurtmangiz holati yangilandi: " + statusLabels[nextStatus] + ".";
@@ -743,6 +781,7 @@ async function handleRequest(req, res) {
           if(paymentStatus==='rejected'&&current.payment_status==='rejected')throw Object.assign(new Error('To‘lov allaqachon rad etilgan'),{statusCode:409});
           if (current.payment_status === "confirmed") throw Object.assign(new Error("Bu buyurtma to‘lovi allaqachon tasdiqlangan"), { statusCode: 409 });
           if (!["pending", "proof_submitted", "rejected"].includes(current.payment_status)) throw Object.assign(new Error("Bu buyurtma holatini o‘zgartirib bo‘lmaydi"), { statusCode: 409 });
+          if(paymentStatus==='confirmed')await commitInventory(db,orderId);else await releaseInventory(db,orderId);
           await db.run("UPDATE orders SET payment_status = ?, status = CASE WHEN ? = 'confirmed' THEN 'paid' ELSE status END, updated_at = CURRENT_TIMESTAMP WHERE id = ?", paymentStatus, paymentStatus, orderId);
           await db.run("UPDATE payments SET status = ?, confirmed_by = ?, confirmed_at = CASE WHEN ? = 'confirmed' THEN CURRENT_TIMESTAMP ELSE NULL END WHERE order_id = ?", paymentStatus, paymentStatus === "confirmed" ? actor.id : null, paymentStatus, orderId);
           await db.run("INSERT INTO audit_log(actor_id, action, entity_type, entity_id, details_json) VALUES (?, ?, 'order', ?, ?)", actor.id, paymentStatus === "confirmed" ? "confirm_payment" : "reject_payment", current.order_number, JSON.stringify({ paymentStatus, ...(paymentStatus==='rejected'?{reason}:{}) }));
@@ -825,10 +864,12 @@ async function handleRequest(req, res) {
         if (!telegramUser?.id) { sendJson(res, 401, { error: "Telegram profilingizni tasdiqlash talab qilinadi" }); return; }
         const customer = await db.get("SELECT id FROM users WHERE telegram_id = ? AND is_active = 1", String(telegramUser.id));
         if (!customer) { sendJson(res, 404, { error: "Mijoz profili topilmadi" }); return; }
-        const orders = await db.all(
-          "SELECT id, order_number, status, payment_status, delivery_method, total_uzs, created_at, updated_at FROM orders WHERE customer_id = ? ORDER BY created_at DESC, id DESC LIMIT 100",
-          customer.id
-        );
+        const requestedPage=body.page===undefined?1:Number(body.page),pageSize=body.page===undefined?100:25,q=String(body.q||'').trim();
+        if(!Number.isSafeInteger(requestedPage)||requestedPage<1||requestedPage>1000000||q.length>100){sendJson(res,400,{error:'Sahifa yoki qidiruv noto‘g‘ri'});return;}
+        const args=[customer.id],where=["o.customer_id=?"];
+        if(q){where.push("(LOWER(o.order_number) LIKE ? ESCAPE '!' OR EXISTS (SELECT 1 FROM order_items i WHERE i.order_id=o.id AND (LOWER(i.model_snapshot) LIKE ? ESCAPE '!' OR LOWER(i.name_snapshot) LIKE ? ESCAPE '!')))");args.push(...Array(3).fill('%'+q.toLowerCase().replace(/[!%_]/g,'!$&')+'%'));}
+        const condition=where.join(' AND '),total=Number((await db.get('SELECT COUNT(*) AS n FROM orders o WHERE '+condition,...args)).n),totalPages=Math.max(1,Math.ceil(total/pageSize)),page=Math.min(requestedPage,totalPages);
+        const orders=await db.all('SELECT o.id,o.order_number,o.status,o.payment_status,o.delivery_method,o.total_uzs,o.created_at,o.updated_at FROM orders o WHERE '+condition+' ORDER BY o.created_at DESC,o.id DESC LIMIT ? OFFSET ?',...args,pageSize,(page-1)*pageSize);
         const result = [];
         for (const order of orders) {
           const items = await db.all(
@@ -852,7 +893,7 @@ async function handleRequest(req, res) {
           }).filter(Boolean);
           const service=await db.get('SELECT state,rating FROM service_jobs WHERE order_id=?',order.id); result.push({ ...order, items, history, service });
         }
-        sendJson(res, 200, { orders: result }); return;
+        sendJson(res, 200, { orders: result, pagination:{page,pageSize,total,totalPages} }); return;
       } catch (error) {
         sendJson(res, 400, { error: error.message || "Buyurtmalarni yuklab bo‘lmadi" }); return;
       }
@@ -864,7 +905,7 @@ async function handleRequest(req, res) {
         if(!telegramUser?.id){sendJson(res,401,{error:'Buyurtma berish uchun Telegram ichidan oching va profilni tasdiqlang'});return}
         const result=await checkout(db,telegramUser,body.order,body.idempotencyKey,pathname==='/api/checkout'?'prepare':'submit',String(process.env.SUPER_ADMIN_TELEGRAM_ID||''),pathname==='/api/orders'&&!body.idempotencyKey);
         sendJson(res,result.replayed?200:201,result);return;
-      }catch(error){sendJson(res,error.statusCode||400,{error:error.message||'Buyurtmani saqlab bo‘lmadi'});return}
+      }catch(error){sendJson(res,error.statusCode||400,{error:error.message||'Buyurtmani saqlab bo‘lmadi',...(error.code==='RESERVATION_EXPIRED'?{code:error.code}:{})});return}
     }
     if (pathname === "/api/home-content" && req.method === "GET") { sendJson(res, 200, { content: await getHomeContent() }); return; }
     if (pathname === "/api/home-content" && req.method === "PUT") {
@@ -982,6 +1023,7 @@ try { await db.get("SELECT 1 AS ready"); await initializeImageStorage(); await i
 catch (error) { console.error("Database/storage initialization failed; check environment configuration"); process.exit(1); }
 server.listen(port, "0.0.0.0", () => { console.log(`UzCam backend running on port ${port}`); void configureTelegramWebhook(); });
 backgroundRunner=startBackgroundRunner([
+ ['stock-expiry',()=>expireInventory(db)],
  ['notification-recovery',()=>recoverNotificationLeases(db)],
  ['worker-finalization',()=>finalizeQueuedClaims(db)],
  ['delivery',options=>dispatchCustomerNotifications(db,telegramApi,options)]

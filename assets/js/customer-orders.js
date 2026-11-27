@@ -12,9 +12,11 @@
   const money = value => new Intl.NumberFormat('uz-UZ').format(Number(value) || 0) + ' so‘m';
   const node = (tag, cls, value) => { const el = document.createElement(tag); if (cls) el.className = cls; if (value !== undefined) el.textContent = value; return el; };
   const date = value => value ? new Date(String(value).replace(' ', 'T') + (String(value).endsWith('Z') ? '' : 'Z')).toLocaleString('uz-UZ') : '—';
-  function render(orders) {
+  let page=1,query='',requestNumber=0;
+  function render(orders,pagination) {
     panel.replaceChildren();
-    if (!orders.length) { panel.append(node('p','customer-orders-empty','Hozircha buyurtmalaringiz yo‘q.')); return; }
+    const search=node('form','order-history-search'),input=node('input',''),submit=node('button','','Qidirish');input.type='search';input.maxLength=100;input.value=query;input.placeholder='Buyurtma raqami yoki mahsulot';input.setAttribute('aria-label','Buyurtma raqami yoki mahsulot');submit.type='submit';search.append(input,submit);search.onsubmit=event=>{event.preventDefault();query=input.value.trim();void load(1);};panel.append(search);
+    if(!orders.length)panel.append(node('p','customer-orders-empty','Buyurtma topilmadi.'));
     for (const order of orders) {
       const card = node('details','customer-order-card');
       const head = node('summary','customer-order-summary');
@@ -64,25 +66,29 @@
         content.append(node('p','customer-order-current','Joriy holat: '+(labels[order.status] || order.status)));
       }
       if(order.service){const names={accepted:'Usta qabul qildi',travelling:'Usta yo‘lga chiqdi',working:'Ish bajarilmoqda',awaiting_customer:'Tasdiqlashingiz kutilmoqda',disputed:'Dispetcher ko‘rib chiqmoqda',completed:'Ish tasdiqlangan'};content.append(node('p','customer-order-current','Usta ishi: '+(names[order.service.state]||order.service.state)));if(order.service.state==='awaiting_customer'){const link=node('a','','Tasdiqlash va baholash');link.href='assets/worker-cabinet.html?v=availability-20261113';content.append(link)}if(order.service.rating)content.append(node('p','','Baho: '+order.service.rating+' ⭐'));}
+      window.UzCamOrderCare?.mount(content,order);
       card.append(content);
       panel.append(card);
     }
+    if(pagination){const pager=node('div','order-history-pager'),prev=node('button','','← Oldingi'),next=node('button','','Keyingi →'),label=node('span','',pagination.page+' / '+pagination.totalPages+' · Jami: '+pagination.total);prev.type=next.type='button';prev.disabled=pagination.page<=1;next.disabled=pagination.page>=pagination.totalPages;prev.onclick=()=>load(pagination.page-1);next.onclick=()=>load(pagination.page+1);pager.append(prev,label,next);panel.append(pager);}
   }
-  async function load() {
+  async function load(nextPage=1) {
+    page=Number.isInteger(nextPage)?nextPage:1;const number=++requestNumber;
     panel.hidden = false;
     panel.replaceChildren(node('p','customer-orders-loading','Buyurtmalar yuklanmoqda…'));
     const data = initData();
     if (!data) { panel.replaceChildren(node('p','customer-orders-empty','Buyurtmalarni ko‘rish uchun Mini App’ni Telegram ichidan oching.')); return; }
     try {
-      const response = await fetch('/api/customer/orders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initData:data})});
+      const response = await fetch('/api/customer/orders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initData:data,page,q:query})});
       const result = await response.json();
+      if(number!==requestNumber)return;
       if (!response.ok) throw new Error(result.error || 'Buyurtmalarni yuklab bo‘lmadi');
-      render(result.orders || []);
+      render(result.orders || [],result.pagination);
     } catch (error) { panel.replaceChildren(node('p','customer-orders-error',error.message)); }
   }
   const style = document.createElement('style');
   style.textContent = `
-    .customer-orders-panel{margin-top:12px;display:grid;gap:10px}.customer-orders-panel[hidden]{display:none}
+    .order-history-search{display:flex;gap:8px}.order-history-search input{flex:1;min-width:0;padding:10px;border:1px solid #d7e5dd;border-radius:10px}.order-history-search button,.order-history-pager button{border:1px solid #c4e2d5;border-radius:9px;padding:9px;background:#eff8f4}.order-history-pager{display:flex;gap:8px;align-items:center;justify-content:space-between;font-size:12px}.customer-orders-panel{margin-top:12px;display:grid;gap:10px}.customer-orders-panel[hidden]{display:none}
     .customer-order-card{background:#fff;border:1px solid #e4eaf3;border-radius:14px;text-align:left;overflow:hidden}
     .customer-order-summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px;cursor:pointer}
     .customer-order-summary::-webkit-details-marker{display:none}

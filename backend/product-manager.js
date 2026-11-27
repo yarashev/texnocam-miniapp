@@ -1,3 +1,4 @@
+import {inventoryFor,publicInventory,saveInventory} from './inventory.js';
 import { categoryConfig, listCatalogCategories } from './category-management.js';
 import { calculateSalePrice, normalizeMarkupPercent } from './pricing.js';
 export function createProductManager(db) {
@@ -15,7 +16,7 @@ async function getManagedProduct(actor, id) {
   authorize(actor);
   const row = await db.get(`SELECT ${projection}${actor.role === 'super_admin' ? privateProjection : ''} FROM products p LEFT JOIN categories c ON c.id = p.category_id WHERE p.id = ?`, id);
   if (!row) throw productError('Mahsulot topilmadi', 404);
-  return row;
+  return {...row,...publicInventory(await db.get('SELECT * FROM product_inventory WHERE product_id=?',id))};
 }
 async function listManagedProducts(actor, params) {
   authorize(actor);
@@ -36,6 +37,7 @@ async function listManagedProducts(actor, params) {
   const sort = params.get('sort') || 'newest';
   const orderBy = sortColumns[sort] || sortColumns.newest;
   const products = await db.all(`SELECT ${projection}${actor.role === 'super_admin' ? privateProjection : ''} ${from} ORDER BY ${orderBy} LIMIT ? OFFSET ?`, ...values, pageSize, (page-1)*pageSize);
+  const inventory=await inventoryFor(db,products.map(product=>product.id));for(const product of products)Object.assign(product,inventory.get(Number(product.id))||publicInventory(null));
   const brands = (await db.all('SELECT DISTINCT brand FROM products ORDER BY brand')).map(row=>row.brand);
   const categories = await listCatalogCategories(db);
   const result = { products, total, page, pageSize, brands, categories, canManageCosts: actor.role === 'super_admin' };
@@ -87,6 +89,7 @@ async function saveManagedProduct(actor, body, id = null) {
       const categoryId=(await db.get('SELECT id FROM categories WHERE name=?',item.category)).id;
       if (id) await db.run('UPDATE products SET model=?, name=?, brand=?, category_id=?, description=?, image_path=?, source_price=?, source_currency=?, rate_used=?, sale_price_uzs=?, is_active=?, updated_at=CURRENT_TIMESTAMP WHERE id=?',item.model,item.name,item.brand,categoryId,item.description,item.image,item.sourcePrice,item.currency,item.rate,item.price,item.isActive?1:0,id);
       else id=Number((await db.run('INSERT INTO products(model,name,brand,category_id,description,image_path,source_price,source_currency,rate_used,sale_price_uzs,is_active,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',item.model,item.name,item.brand,categoryId,item.description,item.image,item.sourcePrice,item.currency,item.rate,item.price,item.isActive?1:0,actor.id)).lastInsertRowid);
+      await saveInventory(db,actor,id,body);
       await audit(actor,current?'update':'create',id);
       return getManagedProduct(actor,id);
     });

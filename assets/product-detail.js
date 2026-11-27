@@ -70,10 +70,11 @@
   function addToCart(product, className) {
     const button = make('button', className, 'Savatga qo‘shish');
     button.type = 'button';
+    if(product.stockAvailable===0){button.disabled=true;button.textContent='Omborda yo‘q';}
     button.addEventListener('click', event => {
       event.stopPropagation();
       window.UzCamCatalogIntelligence?.track('add', product.id);
-      state.add(Number(product.id));
+      if(state.add(Number(product.id))===false)return;
       button.textContent = 'Qo‘shildi ✓';
       button.disabled = true;
       window.setTimeout(() => {
@@ -213,6 +214,7 @@
     if (!specification && !description) {
       info.append(make('p', 'detail-description', 'Qo‘shimcha ma’lumot hali kiritilmagan.'));
     }
+    window.UzCamShopping?.mount(product,info);
     content.append(photo, title, price, info);
 
     const relatedHost = make('section', 'detail-related');

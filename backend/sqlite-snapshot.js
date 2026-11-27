@@ -9,7 +9,7 @@ export function exportSqlite(file, uploadsDirectory) {
   const tables={};
   try {
     sqlite.exec('BEGIN');
-    for(const table of snapshotTables)tables[table]=sqlite.prepare('SELECT * FROM '+table).all();
+    for(const table of snapshotTables)tables[table]=sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(table)?sqlite.prepare('SELECT * FROM '+table).all():[];
     sqlite.exec('COMMIT');
   } finally { sqlite.close(); }
   const images=[];

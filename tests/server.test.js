@@ -25,6 +25,46 @@ async function startServer(directory, telegramLogPath) {
   child.kill();throw new Error('Local server failed: '+log);
 }
 
+test('stock, delivery and private warranty HTTP flow survives restart and enforces customer ownership',async t=>{
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'uzcam-commerce-http-')),log=path.join(directory,'telegram.jsonl');
+ let running=await startServer(directory,log);t.after(async()=>{if(running)await running.stop();});
+ const db=new DatabaseSync(path.join(directory,'texnocam.sqlite'));t.after(()=>db.close());
+ const session=await fetch(running.base+'/api/session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initData:initData(superId)})}),cookie=session.headers.get('set-cookie').split(';')[0];
+ const call=async(url,method='GET',body)=>{const r=await fetch(running.base+url,{method,headers:{cookie,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});return {status:r.status,data:await r.json()};};
+ const product=await call('/api/admin/products','POST',{name:'Isolated Commerce Camera',model:'HTTP-COMMERCE',brand:'Test',category:'Kameralar',image:'assets/ezviz/01.webp',salePrice:100000,priceMode:'sale',isActive:true,stockQuantity:2,warrantyMonths:12,technical:{deviceType:'camera',technology:'ip',resolutionMp:4,poe:true,powerWatts:8}});assert.equal(product.status,201);const id=product.data.product.id;
+ const purchase={initData:initData('91008801'),idempotencyKey:'91e02d30-81e6-49e2-b380-dc5164265ab9',order:{items:[{id,quantity:1}],deliveryMethod:'address',phone:'+998900000000',address:'Isolated Commerce Address'}};
+ assert.equal((await call('/api/checkout','POST',purchase)).status,201);
+ assert.equal((await call('/api/admin/products/'+id)).data.product.stock_reserved,1);
+ await call('/api/orders','POST',purchase);const order=db.prepare("SELECT id FROM orders WHERE customer_id=(SELECT id FROM users WHERE telegram_id='91008801')").get();
+ assert.equal((await call('/api/admin/orders/'+order.id+'/payment','PATCH',{action:'confirm'})).status,200);
+ assert.equal((await call('/api/admin/products/'+id)).data.product.stock_quantity,1);
+ assert.equal((await call('/api/admin/orders/'+order.id+'/care')).status,200);
+ const owner=async(url,body={})=>{const r=await fetch(running.base+url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initData:initData('91008801'),...body})});return {status:r.status,data:await r.json()};};
+ const base='/api/admin/orders/'+order.id+'/delivery';
+ assert.equal((await call(base,'PUT',{status:'shipped',carrier:'BTS',trackingNumber:'LOCAL-TRACK',version:0})).status,200);
+ assert.equal((await call(base,'PUT',{status:'delivered',carrier:'BTS',trackingNumber:'LOCAL-TRACK',version:1})).status,200);
+ assert.equal((await owner('/api/customer/orders/'+order.id+'/care')).data.canRequest,true);
+ const warranty=await owner('/api/customer/orders/'+order.id+'/warranties',{requestId:'91e02d30-81e6-49e2-b380-dc5164265ac9',productId:id,issueType:'defect',description:'Isolated test defect',photo:{base64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jH+0AAAAASUVORK5CYII='}});assert.equal(warranty.status,200);
+ assert(!('photo_base64'in warranty.data));
+ assert.equal((await owner('/api/customer/warranties/'+warranty.data.id+'/photo')).status,200);
+ const unauthorized=await fetch(running.base+'/api/admin/warranties/'+warranty.data.id+'/photo');assert.equal(unauthorized.status,403);
+ db.prepare("INSERT INTO users(telegram_id,role) VALUES ('91008802','customer')").run();
+ assert.equal((await owner('/api/customer/orders/'+order.id+'/care',{initData:initData('91008802')})).status,403);
+ assert.equal((await owner('/api/customer/warranties/'+warranty.data.id+'/photo',{initData:initData('91008802')})).status,403);
+ assert.equal((await call('/api/admin/warranties/'+warranty.data.id,'PATCH',{status:'resolved',resolution:'Isolated test fixed',version:1})).status,200);
+ await running.stop();running=null;running=await startServer(directory,log);
+ const saved=await call('/api/admin/products/'+id);assert.equal(saved.data.product.stock_quantity,1);assert.equal(saved.data.product.technical.resolutionMp,4);
+ const persisted=await owner('/api/customer/orders/'+order.id+'/care');assert.equal(persisted.data.fulfillment.status,'delivered');assert.equal(persisted.data.warranties[0].status,'resolved');assert.equal(persisted.data.items[0].warranty_months,12);
+ // Warranty access must remain discoverable after more than 100 newer purchases.
+ const customer=db.prepare("SELECT id FROM users WHERE telegram_id='91008801'").get();
+ const insert=db.prepare("INSERT INTO orders(order_number,customer_id,delivery_method,delivery_phone,delivery_address,subtotal_uzs,total_uzs,created_at) VALUES (?,?,'address','+998900000000','Test',1000,1000,'2099-01-01 00:00:00')");
+ db.exec('BEGIN');for(let i=0;i<121;i++)insert.run('HISTORY-NEW-'+i,customer.id);db.exec('COMMIT');
+ const history=await owner('/api/customer/orders',{page:1});assert.equal(history.data.orders.length,25);assert.equal(history.data.pagination.total,122);
+ const last=await owner('/api/customer/orders',{page:5});assert(last.data.orders.some(item=>Number(item.id)===Number(order.id)));
+ const found=await owner('/api/customer/orders',{page:1,q:'HTTP-COMMERCE'});assert.equal(found.data.pagination.total,1);assert.equal(Number(found.data.orders[0].id),Number(order.id));
+ assert.equal((await owner('/api/customer/orders',{page:-1})).status,400);
+});
+
 test('paginated orders and payment rejection persist reason, notify customer once and never offer rejected work',async t=>{
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'uzcam-payment-review-')),log=path.join(directory,'telegram.jsonl');
   const running=await startServer(directory,log);t.after(()=>running.stop());

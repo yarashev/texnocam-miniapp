@@ -1,0 +1,19 @@
+# Ombor, taqqoslash, to‘plam va buyurtma xizmati
+
+Eski mahsulotlarda qoldiq noma’lum (`NULL`) saqlanadi va ular **Buyurtma asosida** ko‘rsatiladi. Hech qanday boshlang‘ich dona o‘ylab topilmaydi. Admin Mahsulotlar → Tahrirlash → Ombor va kafolat bo‘limida sonni kiritgach nazorat ishga tushadi. 0 dona mahsulot katalogda qoladi, ammo xarid bloklanadi.
+
+Kiritiladigan son ombordagi jami jismoniy dona. Mavjud son = jami − vaqtincha band qilingan dona. Admin sonni band miqdordan pastga tushira olmaydi. Tahrirlash versiyasi eskirsa forma qayta ochiladi. Bu parallel xarid yoki boshqa admin o‘zgarishini bosib ketishdan himoya qiladi.
+
+Checkout mahsulotlarni 30 daqiqaga band qiladi. Buyurtma idempotency kaliti bir bandni takroran yaratmaydi. To‘lov qilinmagan bandlar muddat tugaganda bo‘shaydi. Mijoz “To‘lov qildim” desa, band admin tekshirguncha saqlanadi. Tasdiqlangan to‘lov jismoniy qoldiqni bir marta kamaytiradi; rad etish yoki to‘lanmagan buyurtmani bekor qilish bandni bo‘shatadi. To‘langan buyurtma bekor qilinsa avtomatik omborga kirim qilinmaydi: mahsulotning haqiqatan qaytganini admin tekshirib, sonni to‘g‘rilaydi. Pul qaytarish avtomatlashtirilmagan.
+
+Muddat tugagach to‘lov rekvizitlari yashiriladi. Yangi buyurtma ochishdan oldin mijoz shu buyurtma uchun to‘lov qilmaganini aniq belgilaydi. To‘lab qo‘ygan mijozga admin bilan bog‘lanish va qayta to‘lamaslik ko‘rsatiladi. Muddat UTC matnida saqlanadi, PostgreSQL TIMESTAMPning mahalliy vaqtga o‘girilishi band muddatini o‘zgartirmaydi.
+
+Admin texnik ma’lumotlarni tekshirib kiritadi: qurilma turi, IP/analog, MP, PoE, ONVIF, kanal va portlar, quvvat, HDD joylari va hajm chegaralari. Taqqoslash 3 tagacha kamera uchun ishlaydi. Noma’lum xususiyat “Yo‘q” deb ko‘rsatilmaydi. To‘plam tanlashda faqat admin qurilma turini kiritgan mahsulotlar qatnashadi. Kanal, tasvir, PoE port/quvvat yoki HDD hajmi mos kelmasa savatga qo‘shish bloklanadi. Yetishmayotgan ma’lumotlar alohida ko‘rsatiladi va usta/admin bilan tekshirish talab qilinadi. Tekshiruv asosiy parametrlar bilan cheklangan, model va montajning yakuniy mosligini usta tasdiqlaydi.
+
+Buyurtmalar → Yetkazish va kafolat bo‘limida admin Tayyorlanmoqda → Jo‘natildi → Yetkazildi bosqichlarini saqlaydi. Tashuvchi, trek va taxminiy sana kiritiladi. BTS holatlari qo‘lda yangilanadi; BTS API yoki GPS kuzatuvi ulanmagan. Usta xizmati holati bilan mahsulot yetkazilishi alohida saqlanadi.
+
+Mijoz Profil → Buyurtmalar orqali eski buyurtmani qidirishi va sahifalashi, ichidagi Yetkazish va kafolat bo‘limini ochishi mumkin. Yetkazilgan, to‘langan mahsulot uchun murojaat yaratadi. Foto ixtiyoriy, brauzerda siqiladi; serverda eng ko‘pi 2 MB. Foto ommaviy uploads manzilida joylashtirilmaydi. Uni faqat shu mijoz yoki buyurtma ko‘rish huquqiga ega admin oladi. Admin Ko‘rib chiqilmoqda / Hal qilindi / Rad etildi holatini va javobini saqlaydi. Javob buyurtmada ko‘rinadi va Telegram navbatiga tushadi. Kafolat muddati yangi buyurtma tayyorlanganda nusxalanadi, keyingi mahsulot tahriri eski xaridning muddatini almashtirmaydi. Eski buyurtmalar uchun noma’lum shartlar admin bilan aniqlashtiriladi.
+
+Barcha yozuvlar PostgreSQL/SQLite bazasida. Yangi jadvallar idempotent yaratiladi; PostgreSQLda RLS yoqiladi, ilova sessiya va buyurtma egasi orqali avtorizatsiya qiladi. Zaxira eksport/importiga yangi jadvallar kiritilgan; eski zaxiralarda ular bo‘lmasa bo‘sh qabul qilinadi. Oldingi ilova versiyasi yangi jadvallarni e’tiborsiz qoldiradi, ammo qoldiq himoyasi oldingi kodda ishlamaydi: rollbackdan oldin xarid jarayoni alohida ko‘rib chiqilishi kerak.
+
+Tekshiruv: `node --test tests/*.test.js`. `tests/commerce.test.js` ikki baza uchun qoldiq, parallel xarid, band muddati, moslik, yetkazish, egalik va yopiq foto huquqlarini tekshiradi. `tests/server.test.js` HTTP orqali yangi oqim va restartdan keyingi saqlanishni tekshiradi. `tests/checkout-client.test.js` muddat tugagan to‘lovning rekvizitlari yopilishini tekshiradi.

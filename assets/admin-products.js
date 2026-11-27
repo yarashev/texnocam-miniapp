@@ -23,7 +23,7 @@
         const row=node('tr'),cell=(value,cls)=>node('td',value,cls);
         row.append(cell(String((page-1)*pageSize+index+1)));
         const imageCell=cell(),image=node('img',undefined,'product-thumb');image.alt=product.name;image.loading='lazy';if(product.image)image.src=product.image;else image.hidden=true;image.onerror=()=>{image.hidden=true};imageCell.append(image);row.append(imageCell);
-        const nameCell=cell(undefined,'product-name');nameCell.append(node('span',product.name),node('small','Model: '+product.model,'product-model'));row.append(nameCell);
+        const nameCell=cell(undefined,'product-name');nameCell.append(node('span',product.name),node('small','Model: '+product.model,'product-model'),node('small',product.stock_available==null?'Buyurtma asosida':'Mavjud: '+product.stock_available+' dona · band: '+product.stock_reserved,'product-model'));row.append(nameCell);
         row.append(cell(product.category||'—'),cell(product.brand||'—'),cell(money(product.price_uzs),'product-price'));
         const statusCell=cell();statusCell.append(node('span',product.deleted_at?'O‘chirilgan':product.is_active?'Faol':'Yashirilgan','pill '+(product.deleted_at?'red':product.is_active?'green':'amber')));row.append(statusCell);
         row.append(cell(product.updated_at?new Date(product.updated_at).toLocaleDateString('uz-UZ'):'—'));
@@ -36,7 +36,7 @@
           const image=node('img',undefined,'product-mobile-image');image.alt=product.name;image.loading='lazy';if(product.image)image.src=product.image;else{image.hidden=true;image.classList.add('is-empty')}image.onerror=()=>{image.hidden=true};
           const info=node('div',undefined,'product-mobile-info');
           info.append(node('div',product.name,'product-mobile-name'));
-          info.append(node('div','Model: '+product.model,'product-mobile-model'));
+          info.append(node('div','Model: '+product.model,'product-mobile-model'),node('div',product.stock_available==null?'Buyurtma asosida':'Mavjud: '+product.stock_available+' dona · band: '+product.stock_reserved,'product-mobile-meta'));
           info.append(node('div',(product.brand||'Brend ko‘rsatilmagan')+' · '+(product.category||'Kategoriya yo‘q'),'product-mobile-meta'));
           const top=node('div',undefined,'product-mobile-topline');top.append(node('strong',money(product.price_uzs),'product-mobile-price'));
           top.append(node('span',product.deleted_at?'O‘chirilgan':product.is_active?'Faol':'Yashirilgan','pill '+(product.deleted_at?'red':product.is_active?'green':'amber')));info.append(top);
@@ -67,7 +67,7 @@
     for(const field of ['name','model','brand','category','description'])form.elements[field].value=current?.[field]||'';
     $('productImageUrl').value=current?.image||'';showImage(current?.image||'');$('productIsActive').checked=current?!!current.is_active:true;$('productSalePrice').value=current?.price_uzs||'';
     $('productPriceMode').value=config.canManageCosts&&current?.source_price!=null?'source':'sale';$('sourcePrice').value=current?.source_price??'';$('sourceCurrency').value=current?.source_currency||'USD';$('productRate').value=current?.rate_used??config.pricing?.rates?.USD??'';
-    setPricing();dialog.showModal();
+    window.UzCamCommerceAdmin?.open(current);setPricing();dialog.showModal();
   }
   $('addProduct').onclick=()=>openProduct().catch(error=>toast(error.message));$('closeProduct').onclick=()=>dialog.close();$('cancelProduct').onclick=()=>dialog.close();dialog.addEventListener('close',releasePreview);
   $('productImage').onchange=()=>{const file=$('productImage').files[0];if(!file)return;if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>3*1024*1024){$('productFormStatus').textContent='JPG, PNG yoki WEBP rasm tanlang. Hajmi 3 MB dan oshmasin.';$('productImage').value='';return}if(previewUrl)URL.revokeObjectURL(previewUrl);selectedFile=file;previewUrl=URL.createObjectURL(file);showImage(previewUrl);$('productFormStatus').textContent=''};
@@ -81,6 +81,7 @@
       let image=$('productImageUrl').value.trim();if(selectedFile)image=(await api('/api/admin/product-images',json('POST',{base64:await fileBase64(selectedFile)}))).image;
       const body={};for(const field of ['name','model','brand','category','description'])body[field]=form.elements[field].value.trim();body.image=image;body.isActive=$('productIsActive').checked;
       if(config.canManageCosts){body.priceMode=$('productPriceMode').value;if(body.priceMode==='source'){body.sourcePrice=Number($('sourcePrice').value);body.currency=$('sourceCurrency').value;body.rate=Number($('productRate').value)}else body.salePrice=Number($('productSalePrice').value)}else if(!current)body.salePrice=Number($('productSalePrice').value);
+      Object.assign(body,window.UzCamCommerceAdmin?.body(current)||{});
       await api(current?'/api/admin/products/'+current.id:'/api/admin/products',json(current?'PUT':'POST',body));dialog.close();page=1;await loadProducts();toast('Mahsulot saqlandi. Mijoz katalogida yangilanadi.');
     }catch(error){$('productFormStatus').textContent=error.message}finally{save.disabled=false}
   };

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
+import {initializeCommerce,inventoryTables} from './inventory.js';
 
-export const snapshotTables = ['users','categories','products','exchange_rates','orders','order_items','payments','work_claims','settings','audit_log','support_threads','support_message_links','worker_profiles','worker_ratings','telegram_notification_preferences','customer_notifications'];
+export const snapshotTables = ['users','categories','products','exchange_rates','orders','order_items','payments','work_claims','settings','audit_log','support_threads','support_message_links','worker_profiles','worker_ratings','telegram_notification_preferences','customer_notifications',...inventoryTables];
 const identifier = value => '"' + value.replaceAll('"','""') + '"';
 
 export async function resetSequences(database) {
@@ -18,7 +19,7 @@ export async function importSnapshot(database, snapshot) {
     }
     const summary = {};
     for (const table of snapshotTables) {
-      const rows = snapshot.tables[table] ?? (['worker_ratings','telegram_notification_preferences','customer_notifications'].includes(table) ? [] : undefined);
+      const rows = snapshot.tables[table] ?? (['worker_ratings','telegram_notification_preferences','customer_notifications',...inventoryTables].includes(table) ? [] : undefined);
       if (!Array.isArray(rows)) throw new Error('Zaxirada jadval yo‘q: ' + table);
       const allowed = new Set((await database.all('SELECT column_name FROM information_schema.columns WHERE table_schema = ? AND table_name = ?', 'public', table)).map(row=>row.column_name));
       for (const row of rows) {
@@ -63,6 +64,7 @@ export async function initializePostgres(database, options = {}) {
     await database.exec(fs.readFileSync(new URL('./supabase/003-customer-notifications.sql',import.meta.url),'utf8'));
     await database.run("INSERT INTO uzcam_migrations(version) VALUES ('customer-notifications-v1')");
   });
+  await initializeCommerce(database);
   const importFile=options.importFile ?? process.env.UZCAM_IMPORT_FILE;
   if (importFile) { await importSnapshot(database,JSON.parse(fs.readFileSync(importFile,'utf8'))); return; }
   const catalog=options.catalog ?? JSON.parse(fs.readFileSync(new URL('./catalog.json',import.meta.url),'utf8'));

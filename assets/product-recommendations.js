@@ -39,8 +39,8 @@
   };
   const label = product => {
     const type = role(product);
-    if (type === 'camera') return 'Kamera uchun mos qurilmalar';
-    if (type === 'recorder') return 'NVR/DVR uchun mos qurilmalar';
+    if (type === 'camera') return 'Kamera bilan birga ko‘rib chiqing';
+    if (type === 'recorder') return 'NVR/DVR bilan birga ko‘rib chiqing';
     if (type === 'network') return 'Tarmoq qurilmasi uchun tavsiyalar';
     return 'Birga kerak bo‘lishi mumkin';
   };
