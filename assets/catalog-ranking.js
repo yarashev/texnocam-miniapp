@@ -3,7 +3,7 @@
   "use strict";
   const letters={а:'a',б:'b',в:'v',г:'g',д:'d',е:'e',ё:'yo',ж:'j',з:'z',и:'i',й:'y',к:'k',л:'l',м:'m',н:'n',о:'o',п:'p',р:'r',с:'s',т:'t',у:'u',ф:'f',х:'x',ц:'ts',ч:'ch',ш:'sh',щ:'sh',ъ:'',ь:'',ы:'i',э:'e',ю:'yu',я:'ya',ў:'o',қ:'q',ғ:'g',ҳ:'h'};
   const normalizeSearch=value=>String(value??'').toLowerCase().normalize('NFKC').replace(/[а-яёўқғҳ]/g,c=>letters[c]).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/['‘’ʻʼ\u0060]/g,'').replace(/[^a-z0-9]+/g,' ').trim().replace(/\s+/g,' ');
-  const aliases={camera:'kamera',cameras:'kamera',kameralar:'kamera',kamery:'kamera',videokamera:'kamera',megapiksel:'mp',megapixel:'mp'};
+  const aliases={camera:'kamera',cameras:'kamera',kameralar:'kamera',kamery:'kamera',videokamera:'kamera',megapiksel:'mp',megapixel:'mp',hikvizon:'hikvision',hikvizion:'hikvision',hikvison:'hikvision',hikvizhn:'hikvision',xikvijn:'hikvision',xikvijion:'hikvision',neacom:'neocam',xikvision:'hikvision',xikvizon:'hikvision',neocom:'neocam',neokam:'neocam',neokem:'neocam',neokamery:'neocam',ezvis:'ezviz',ezviz:'ezviz',daxua:'dahua',daxya:'dahua',registrator:'nvr',videoregistrator:'nvr',kameru:'kamera'};
   const canonical=word=>aliases[word]||word;
   const popularityScore=product=>Math.log1p(Math.max(0,Number(product.soldQty)||0))*5+Math.log1p(Math.max(0,Number(product.cartAdds)||0))*2+Math.log1p(Math.max(0,Number(product.views)||0))*0.7+(product.image?0.25:0);
   const cache=new WeakMap();
@@ -11,7 +11,7 @@
     const values=[product.model,product.name,product.brand,product.spec,product.description,product.category||product.cat];
     const stamp=JSON.stringify(values),previous=cache.get(product);
     if(previous?.stamp===stamp)return previous;
-    const fields=values.map(normalizeSearch),entry={stamp,fields,joined:fields.map(v=>v.replace(/ /g,'')),words:fields.map(v=>v.split(' ').filter(Boolean).map(canonical))};
+    const fields=values.map(value=>normalizeSearch(value).replace(/wi fi/g,'wifi').replace(/(\d+)\s+mp\b/g,'$1mp')),entry={stamp,fields,joined:fields.map(v=>v.replace(/ /g,'')),words:fields.map(v=>v.split(' ').filter(Boolean).map(canonical))};
     cache.set(product,entry);return entry;
   }
   function oneTypo(a,b){
@@ -27,7 +27,7 @@
     return true;
   }
   function prepareQuery(value){
-    const text=normalizeSearch(value).slice(0,160);
+    const text=normalizeSearch(value).slice(0,160).replace(/wi fi/g,'wifi').replace(/(\d+)\s+mp\b/g,'$1mp');
     return {text,joined:text.replace(/ /g,''),tokens:text.split(' ').filter(Boolean).slice(0,16).map(canonical)};
   }
   function scoreProduct(product,query){

@@ -16,7 +16,7 @@
   label.append(input);grid.append(label);controls[key]={input,label};
  }
  specs.append(grid);form.querySelector('.computed-price').before(stock,specs);
- const byType={camera:['technology','resolutionMp','nightVision','microphone','wifi','poe','onvif','powerWatts'],recorder:['technology','onvif','channelCount','maxResolutionMp','poePorts','poeBudgetWatts','sataBays','maxDiskTb'],switch:['poePorts','poeBudgetWatts'],storage:['storageType','diskTb'],cable:['cableType'],accessory:[]};
+ const byType={camera:['technology','resolutionMp','installation','nightVision','microphone','wifi','poe','onvif','powerWatts'],recorder:['technology','onvif','channelCount','maxResolutionMp','poePorts','poeBudgetWatts','sataBays','maxDiskTb'],switch:['poePorts','poeBudgetWatts'],storage:['storageType','diskTb'],cable:['cableType'],accessory:[]};
  function visibleFields(){const type=controls.deviceType.input.value;for(const [key,entry] of Object.entries(controls)){entry.label.hidden=key!=='deviceType'&&!(byType[type]||[]).includes(key);entry.input.disabled=entry.label.hidden;}}
  controls.deviceType.input.onchange=visibleFields;unknown.onchange=()=>{quantity.disabled=unknown.checked;quantity.required=!unknown.checked;};
  window.UzCamCommerceAdmin={

@@ -21,7 +21,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHmac, timingSafeEqual, randomUUID } from "node:crypto";
 import { listPublicProducts, listPublicCategories, db } from "./backend/database.js";
-import { listManagedProducts, getManagedProduct, saveManagedProduct, changeProductState, productError } from "./backend/product-management.js";
+import { listManagedProducts, getManagedProduct, saveManagedProduct, changeProductState, bulkCategory, productError } from "./backend/product-management.js";
 import { listManagedCategories, createCatalogCategory, deactivateCatalogCategory } from "./backend/category-management.js";
 import { enqueueCustomerNotification, dispatchCustomerNotifications } from "./backend/customer-notifications.js";
 
@@ -512,10 +512,14 @@ async function handleRequest(req, res) {
     }
 
     const productMatch = pathname.match(/^\/api\/admin\/products\/(\d+)$/);
-    if (pathname === "/api/admin/products" || productMatch || pathname === "/api/admin/product-images") {
+    if (pathname === "/api/admin/products" || productMatch || pathname === "/api/admin/products/bulk-category" || pathname === "/api/admin/product-images") {
       const actor=await getAdminSession(req);
       if (!actor || !["admin","super_admin"].includes(actor.role)) { sendJson(res,403,{error:"Admin ruxsati talab qilinadi"});return; }
       try {
+        if(pathname==='/api/admin/products/bulk-category'){
+          if(req.method!=='POST'){sendJson(res,405,{error:'Usul qo‘llanmaydi'});return;}
+          sendJson(res,200,await bulkCategory(actor,await readJson(req,10000)));return;
+        }
         if (pathname === "/api/admin/product-images" && req.method === "POST") {
           const body=await readJson(req,4500000);
           if (typeof body.base64!=="string" || !/^[A-Za-z0-9+/]+={0,2}$/.test(body.base64)) throw productError("Rasm faylini tanlang");

@@ -2,6 +2,7 @@
   'use strict';
   const fields={
     deviceType:{label:'Qurilma turi',values:{camera:'Kamera',recorder:'DVR/NVR',switch:'PoE switch',storage:'Xotira',cable:'Kabel',accessory:'Boshqa'}},
+    installation:{label:'Joylashuv',values:{indoor:'Ichki',outdoor:'Tashqi',both:'Ichki va tashqi'}},
     technology:{label:'Tizim turi',values:{ip:'IP',analog:'Analog',standalone:'Mustaqil Wi-Fi kamera'}},
     resolutionMp:{label:'Tasvir (MP)',max:64},nightVision:{label:'Tungi tasvir',values:{ir:'Infraqizil',color:'Rangli',hybrid:'Gibrid'}},
     microphone:{label:'Mikrofon',boolean:true},wifi:{label:'Wi-Fi',boolean:true},poe:{label:'PoE',boolean:true},onvif:{label:'ONVIF',boolean:true},

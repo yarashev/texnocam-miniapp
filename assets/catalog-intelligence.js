@@ -54,7 +54,8 @@
       const matching = state.items.filter(product =>
         (state.activeCategory === 'Barchasi' || product.cat === state.activeCategory) &&
         (state.activeBrand === 'Barcha brendlar' || product.brand === state.activeBrand) &&
-        (window.UzCamBrandCatalog?.matches(product) ?? true));
+        (window.UzCamBrandCatalog?.matches(product) ?? true) &&
+        (window.UzCamDiscoveryUI?.matches(product) ?? true));
       let shown = window.UzCamCatalogRanking.rankProducts(matching, { query, priceTier: state.priceTier });
       const initialCatalog = !tokens.length && state.activeCategory === 'Barchasi' && state.activeBrand === 'Barcha brendlar' && state.priceTier === 'all';
       if (initialCatalog) {
@@ -77,7 +78,7 @@
       if (loadMore) loadMore.innerHTML = shown.length > state.visibleLimit ? '<button class="load-more" id="loadMore">Ko‘proq mahsulot</button>' : '';
       document.querySelector('#loadMore')?.addEventListener('click', () => { state.visibleLimit += 40; state.renderProducts(false); });
       host.querySelectorAll('[data-add]').forEach(button => button.addEventListener('click', event => { event.stopPropagation(); track('add', Number(button.dataset.add)); state.add(Number(button.dataset.add)); }));
-      renderBundle(); window.UzCamCatalogControls?.refresh();
+      renderBundle(); window.UzCamCatalogControls?.refresh(); window.UzCamDiscoveryUI?.refresh();
     };
     state.renderProducts();
   };

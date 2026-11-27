@@ -20,7 +20,7 @@
       $('productPageLabel').textContent=page+' / '+pageCount;$('productPagePrev').disabled=page<=1;$('productPageNext').disabled=page>=pageCount;
       const list=$('managedProducts'),cards=$('managedProductCards');list.replaceChildren();cards?.replaceChildren();
       for(const [index,product] of result.products.entries()){
-        const row=node('tr'),cell=(value,cls)=>node('td',value,cls);
+        const row=node('tr'),cell=(value,cls)=>node('td',value,cls);if(!product.deleted_at)row.dataset.bulkProduct=String(product.id);
         row.append(cell(String((page-1)*pageSize+index+1)));
         const imageCell=cell(),image=node('img',undefined,'product-thumb');image.alt=product.name;image.loading='lazy';if(product.image)image.src=product.image;else image.hidden=true;image.onerror=()=>{image.hidden=true};imageCell.append(image);row.append(imageCell);
         const nameCell=cell(undefined,'product-name');nameCell.append(node('span',product.name),node('small','Model: '+product.model,'product-model'),node('small',product.stock_available==null?'Buyurtma asosida':'Mavjud: '+product.stock_available+' dona · band: '+product.stock_reserved,'product-model'));row.append(nameCell);
@@ -32,7 +32,7 @@
         else {action('Tahrirlash',()=>openProduct(product.id));action(product.is_active?'Yashirish':'Ko‘rsatish',()=>stateProduct(product,{isActive:!product.is_active}));action('O‘chirish',async()=>{if(!confirm('“'+product.name+'” mahsulotini o‘chirasizmi? Uni O‘chirilgan bo‘limidan tiklash mumkin.'))return;await api('/api/admin/products/'+product.id,{method:'DELETE'});toast('Mahsulot o‘chirildi');await loadProducts()},true)}
         row.append(actionsCell);list.append(row);
         if(cards){
-          const card=node('article',undefined,'product-mobile-card');
+          const card=node('article',undefined,'product-mobile-card');if(!product.deleted_at)card.dataset.bulkProduct=String(product.id);
           const image=node('img',undefined,'product-mobile-image');image.alt=product.name;image.loading='lazy';if(product.image)image.src=product.image;else{image.hidden=true;image.classList.add('is-empty')}image.onerror=()=>{image.hidden=true};
           const info=node('div',undefined,'product-mobile-info');
           info.append(node('div',product.name,'product-mobile-name'));
@@ -48,6 +48,7 @@
         }
       }
       if(!result.products.length){const row=node('tr'),empty=node('td','Bu filtr bo‘yicha mahsulot topilmadi.');empty.colSpan=9;row.append(empty);list.append(row);if(cards)cards.append(node('div','Bu filtr bo‘yicha mahsulot topilmadi.','empty-state'))}
+      window.UzCamBulkCategory?.refresh(result.categories,loadProducts);
     }catch(error){if(error.name!=='AbortError'){$('managedProducts').replaceChildren();const row=node('tr'),empty=node('td',error.message);empty.colSpan=9;row.append(empty);$('managedProducts').append(row);$('managedProductCount').textContent='Yuklash bajarilmadi'}}finally{$('managedProducts').setAttribute('aria-busy','false')}
   }
   async function stateProduct(product,body){await api('/api/admin/products/'+product.id,json('PATCH',body));toast(body.restore?'Mahsulot yashirin holatda tiklandi':'Mahsulot holati saqlandi');await loadProducts()}

@@ -114,5 +114,16 @@ async function changeProductState(actor,id,body,remove=false) {
   });
 }
 
-return {listManagedProducts,getManagedProduct,saveManagedProduct,changeProductState,productError};
+async function bulkCategory(actor,body){
+ authorize(actor);
+ const ids=body?.ids,category=categoryConfig.canonical(clean(body?.category,120));
+ if(!Array.isArray(ids)||!ids.length||ids.length>100||ids.some(id=>!Number.isSafeInteger(id)||id<1)||new Set(ids).size!==ids.length)throw productError('1–100 ta mahsulotni tanlang');
+ return db.transaction(async()=>{
+  const target=await db.get('SELECT id FROM categories WHERE name=? AND is_active=1',category);if(!target)throw productError('Faol kategoriya tanlang');
+  const rows=[];for(const id of [...ids].sort((a,b)=>a-b)){const p=await db.get('SELECT id,category_id,deleted_at FROM products WHERE id=?'+(db.kind==='postgres'?' FOR UPDATE':''),id);if(!p||p.deleted_at)throw productError('Tanlangan mahsulot o‘chirilgan yoki mavjud emas',409);rows.push(p);}
+  for(const p of rows){await db.run('UPDATE products SET category_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=?',target.id,p.id);await db.run("INSERT INTO audit_log(actor_id,action,entity_type,entity_id,details_json) VALUES (?,'bulk_category','product',?,?)",actor.id,String(p.id),JSON.stringify({from:p.category_id,to:target.id}));}
+  return {updated:rows.length,category};
+ });
+}
+return {listManagedProducts,getManagedProduct,saveManagedProduct,changeProductState,bulkCategory,productError};
 }
